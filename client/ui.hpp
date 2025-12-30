@@ -7,6 +7,7 @@
 #include <memory>
 #include <algorithm>
 #include <climits>
+#include <queue>
 
 #define GL_SILENCE_DEPRECATION
 #if defined(IMGUI_IMPL_OPENGL_ES2)
@@ -144,60 +145,95 @@ struct UI_SSO_Heat_Map_Widget : UI_Widget_Base {
 struct UI_Topology_Widget : UI_Widget_Base {
     const Topology &topo;
     
-    #define CHERRY_BRIGHT(v) ImVec4(0.502f, 0.075f, 0.256f, v)
-    #define CHERRY_MID(v)    ImVec4(0.455f, 0.198f, 0.301f, v)
-    #define CHERRY_DARK(v)   ImVec4(0.232f, 0.201f, 0.271f, v)
+    #define AUTUMN_PINK_1(v) ImVec4(0.905f, 0.717f, 0.682f, v)
+    #define AUTUMN_PINK_2(v) ImVec4(0.854f, 0.607f, 0.576f, v)
+    #define AUTUMN_PINK_3(v) ImVec4(0.776f, 0.498f, 0.454f, v)
+    #define AUTUMN_PINK_4(v) ImVec4(0.682f, 0.415f, 0.388f, v)
+    #define AUTUMN_PINK_5(v) ImVec4(0.556f, 0.325f, 0.305f, v)
+    
+    #define AUTUMN_BLUE_1(v) ImVec4(0.709f, 0.780f, 0.807f, v)
+    #define AUTUMN_BLUE_2(v) ImVec4(0.556f, 0.666f, 0.717f, v)
+    #define AUTUMN_BLUE_3(v) ImVec4(0.435f, 0.564f, 0.627f, v)
+    #define AUTUMN_BLUE_4(v) ImVec4(0.329f, 0.443f, 0.501f, v)
+    #define AUTUMN_BLUE_5(v) ImVec4(0.556f, 0.325f, 0.305f, v)
+    
     #define BLACK(v)         ImVec4(0.0f, 0.0f, 0.0f, v)
     
-    void push_node_color(const Topology_Node &node) {
+    ImVec4 get_node_color(const Topology_Node *node) {
         ImVec4 color;
-        switch (node.type) {
+        switch (node->type) {
             case Resource_Type::CPU_CORE:
-                color = CHERRY_BRIGHT(1.0f);
+                color = AUTUMN_PINK_5(1.0f);
                 break;
             case Resource_Type::CPU_THREAD:
-                color = CHERRY_MID(1.0f);
+                color = AUTUMN_PINK_4(1.0f);
+                break;
+            case Resource_Type::PRIVATE_CACHE:
+                color = AUTUMN_BLUE_4(1.0f);
+                break;
+            case Resource_Type::SHARED_CACHE:
+                color = AUTUMN_BLUE_5(1.0f);
                 break;
             case Resource_Type::UNKNOWN:
-                color = CHERRY_DARK(1.0f);
+                color = BLACK(1.0f);
                 break;
             default:
                 color = BLACK(1.0f);
                 break;
         }
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, color);
+        return color;
     }
     
-    void pop_node_color() {
+    void render_node_content(const Topology_Node *node, ImVec2 &size) {
+        ImVec2 mysize;
+        
+        /* Determine the size */
+        if (node->type == Resource_Type::SOCKET) {
+            /* Sockets use all available horizontal space, but don't
+               need much height. */
+            mysize.x = size.x;
+            mysize.y = (2 * ImGui::GetStyle().WindowPadding.y) + ImGui::GetTextLineHeight();
+        } else if (node->type == Resource_Type::SHARED_CACHE) {
+            /* Shared caches should consume all available horizontal space,
+               and need space for visualizations/metrics */
+            mysize.x = size.x;
+            mysize.y = 50;
+        } else if (node->type == Resource_Type::CPU_CORE) {
+            /* CPU cores should consume as little horizontal space as is
+               necessary to render their visualizations. */
+            mysize.x = size.x;
+            mysize.y = 100;
+        } else if (node->type == Resource_Type::PRIVATE_CACHE) {
+            mysize.x = size.x;
+            mysize.y = 100;
+        } else {
+            mysize.x = size.x;
+            mysize.y = 100;
+        }
+        
+        size.x -= mysize.x;
+        size.y -= mysize.y;
+      
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, get_node_color(node));
+        ImGui::BeginChild(node->name.c_str(), mysize, ImGuiChildFlags_Borders, 0);
+        ImGui::Text("%s", node->name.c_str());
+        ImGui::EndChild();
         ImGui::PopStyleColor();
     }
 
     void _imgui_frame() override {
-        std::function<void(const Topology_Node&, ImVec2&, bool)> topo_node;
+        ImVec2 size = ImGui::GetContentRegionAvail();
+        std::queue<const Topology_Node*> nodes;
+        const Topology_Node *node;
         
-        topo_node = [&](const Topology_Node &node, ImVec2 &size, bool first) {
-            if (!first) ImGui::SameLine();
-            push_node_color(node);
-            ImGui::BeginChild(node.name.c_str(), size, ImGuiChildFlags_Borders, 0);
-            ImGui::Text("%s", node.name.c_str());
-            ImVec2 newsize(size.x / node.subnodes.size(), size.y);
-            bool firstchild = true;
-            for (auto &pair : node.subnodes) {
-                topo_node(pair.second, newsize, firstchild);
-                if (firstchild) firstchild = false;
-            }
-            ImGui::EndChild();
-            pop_node_color();
-        };
-        
-        /* Call the topo_node lambda for each subnode of the root */
-        ImVec2 avail_size = ImGui::GetContentRegionAvail();
-        ImVec2 size(avail_size.x / this->topo.subnodes.size(), avail_size.y);
-        bool first = true;
-        for (auto &pair : this->topo.subnodes) {
-            topo_node(pair.second, size, first);
-            if (first) {
-                first = false;
+        /* BFS over the architecture nodes */
+        nodes.push(&this->topo);
+        while (!nodes.empty()) {
+            node = nodes.front();
+            nodes.pop();
+            render_node_content(node, size);
+            for (const auto &pair : node->subnodes) {
+                nodes.push(&pair.second);
             }
         }
     }
@@ -466,7 +502,6 @@ private:
     }
 
     ~UI() {
-        topo_node(this->topo);
         ImGui_ImplOpenGL3_Shutdown();
         ImGui_ImplGlfw_Shutdown();
         ImGui::DestroyContext();

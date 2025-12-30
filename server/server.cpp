@@ -146,7 +146,10 @@ static void topo_from_hwloc(hwloc_obj_t obj, Topology_Node *parent) {
     char type_str[32];
     unsigned i;
     Topology_Node *new_parent;
+    static std::vector<Topology_Node> private_caches;
+    Resource_Type type;
 
+    type = hwloc_type_to_type(obj);
     hwloc_obj_type_snprintf(type_str, sizeof(type_str), obj, 0);
 
     std::string node_name = "";
@@ -157,18 +160,31 @@ static void topo_from_hwloc(hwloc_obj_t obj, Topology_Node *parent) {
         node_name += "#";
         node_name += std::to_string(obj->os_index);
     }
-  
+    
     if (filter_node(obj, parent)) {
         new_parent = parent;
     } else {
-        /* Create a new node under the current parent */
-        Topology_Node &sub = parent->get_subnode(node_name, hwloc_type_to_type(obj));
-        new_parent = &sub;
-    }
-    
-    /* Decide if we should go down in depth or not */
-    if ((obj->arity == 1) && !obj->memory_arity && !obj->io_arity && !obj->misc_arity) {
-        new_parent = parent;
+      
+        /* Keep track if it's a private cache */
+        if (type == Resource_Type::PRIVATE_CACHE) {
+            private_caches.push_back(Topology_Node(node_name, type));
+        } else {
+            /* Create a new node under the current parent */
+            Topology_Node &sub = parent->get_subnode(node_name, hwloc_type_to_type(obj));
+            new_parent = &sub;
+            
+            if ((type == Resource_Type::CPU_CORE) && private_caches.size() > 0) {
+                for (auto &cache : private_caches) {
+                    sub.add_subnode(cache);
+                }
+                private_caches.clear();
+            }
+        }
+        
+        /* Decide if we should go down in depth or not */
+        if ((obj->arity == 1) && !obj->memory_arity && !obj->io_arity && !obj->misc_arity) {
+            new_parent = parent;
+        }
     }
 
     /* Recurse into children */

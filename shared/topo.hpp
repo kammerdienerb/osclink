@@ -38,11 +38,17 @@ struct Topology_Edge {
 struct Topology_Node {
     Topology_Node()                   : name("<unknown>") { }
     Topology_Node(std::string &&name) : name(name)        { }
+    Topology_Node(std::string &name, Resource_Type &type) : name(name), type(type) { }
+    
+    void add_subnode(Topology_Node &node) {
+        this->subnodes[node.name] = node;
+    }
 
     Topology_Node &get_subnode(std::string name, Resource_Type type) {
         Topology_Node &ref = this->subnodes[name];
         ref.name = name;
         ref.type = type;
+        fprintf(stderr, "Created %s of type %d\n", ref.name.c_str(), (int)ref.type);
         return ref;
     }
 
